@@ -18,6 +18,8 @@ protocol AgentHost: AnyObject {
     func agentPause(minutes: Double) -> String
     func agentResume() -> String
     func agentRelabel(url: String, isJunk: Bool, reason: String) -> String
+    /// 讨论后放行一条内容（不用随机码，每天有次数上限）；reopen：被关掉了就重新打开
+    func agentApprove(url: String, need: String, why: String, reopen: Bool) -> String
 }
 
 /// “问问大肥鱼”：能查记录、查判断、改名单的小助手。对话只存在内存里，点“新对话”清空
@@ -153,6 +155,17 @@ final class Agent: ObservableObject {
             放松（删名单、多看、关强制关闭、把内容改判为有营养……）也可以发起，但会弹出随机码窗口，要主人自己照着打一遍才生效，
             多看每天最多 2 次。发起前先说一句“要输随机码哦”。不要劝主人放松，也不要想办法绕过去。
 
+            主人说“刚才关掉 / 退回的那个我需要看”时，可以讨论，讨论赢了就用 approve_content 放行那一条：
+            1. 先查清是哪一条（get_events 看最近的动作，或 explain_page），把标题说出来确认。
+            2. 问清楚主人拿它做什么，要具体：为了哪门课、哪个工作、哪个问题、明天要用……主人已经说了就不用再问。
+            3. 你来判断，像个讲道理但很坚决的人：
+               - 放行：需要具体、和这条内容对得上（学英语的听力材料、工作要查的教程、写报告要引用的新闻……）。
+               - 不放：“就想看”“放松一下”“就一个”“不看睡不着”，或者理由和内容对不上（拿“学习”说搞笑合集）；
+                 可以吐槽、可以讨价还价（比如“看完这一个就关”“先把正事做完”），但不松口。
+               - 主人急了、耍赖、反复磨，不算理由。深夜（凌晨 1 点以后）要更严，优先劝睡觉。
+            4. 一次只放一条，每天最多 3 次（剩几次见下面的状态）。用完了就告诉主人只能自己输随机码。
+            5. 放行后用一句话说明你同意的理由；被关掉的网页可以帮主人重新打开（reopen）。
+
             当前设置概况：
             \(host.agentStatus())
             """
@@ -188,7 +201,13 @@ enum AgentToolbox {
                   parameters: obj(["minutes": int("加减几分钟")], required: ["minutes"])),
         AgentTool(name: "pause_reminders", description: "暂停提醒几分钟（强制关闭照常）；minutes 填 0 表示恢复",
                   parameters: obj(["minutes": int("最多 120")], required: ["minutes"])),
-        AgentTool(name: "relabel", description: "改正 AI 对某条内容的判断。改成没营养直接生效；改成有营养要随机码",
+        AgentTool(name: "approve_content", description: "主人说服了你：放行某一条被关 / 被退回的内容（只这一条，以后不计时、不关），不用随机码，每天最多 3 次。只在你真的被说服时用",
+                  parameters: obj(["url": str("网址"), "keyword": str("没有网址时用标题关键字找"),
+                                   "need": str("主人说的需要（拿它做什么），用主人的话概括"),
+                                   "why": str("你为什么同意，一句话"),
+                                   "reopen": ["type": "boolean", "description": "被关掉了的话要不要帮主人重新打开"]],
+                                 required: ["need", "why"])),
+        AgentTool(name: "relabel", description: "改正 AI 对某条内容的判断。改成没营养直接生效；改成有营养要随机码（讨论放行请用 approve_content）",
                   parameters: obj(["url": str("网址"), "keyword": str("没有网址时用标题关键字找"),
                                    "is_junk": ["type": "boolean"], "reason": str("一句话理由")], required: ["is_junk"])),
     ]
@@ -206,6 +225,7 @@ enum AgentToolbox {
         case "adjust_today": return "改今天的时长"
         case "pause_reminders": return "改暂停"
         case "relabel": return "改正判断"
+        case "approve_content": return "放行这一条"
         default: return name
         }
     }
@@ -301,6 +321,10 @@ enum AgentToolbox {
         case "pause_reminders":
             let m = (a["minutes"] as? NSNumber)?.doubleValue ?? 60
             return m <= 0 ? host.agentResume() : host.agentPause(minutes: min(120, m))
+        case "approve_content":
+            guard let need = a["need"] as? String, !need.isEmpty, let why = a["why"] as? String else { return "要 need 和 why" }
+            guard let url = findURL(a, host: host) else { return "没找到这个网页：给我网址，或者换个标题关键字" }
+            return host.agentApprove(url: url, need: need, why: why, reopen: a["reopen"] as? Bool ?? false)
         case "relabel":
             guard let isJunk = a["is_junk"] as? Bool else { return "要 is_junk" }
             guard let url = findURL(a, host: host) else { return "没找到这个网页：给我网址，或者换个标题关键字" }

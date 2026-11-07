@@ -198,6 +198,7 @@ final class Mascot: NSObject, WKScriptMessageHandler {
              onButton: ((String) -> Void)? = nil, onReason: ((ReasonKind) -> Void)? = nil) {
         self.onButton = onButton
         self.onReason = onReason
+        sayCount += 1
         let b = buttons.map { ["id": $0.id, "title": $0.title, "style": $0.primary ? "primary" : "secondary",
                                "waitSeconds": $0.waitSeconds] as [String: Any] }
         let short: [ReasonKind: String] = [.tired: "😴 累了", .bored: "😐 无聊", .avoiding: "😣 逃避", .relaxing: "😌 放松"]
@@ -205,6 +206,24 @@ final class Mascot: NSObject, WKScriptMessageHandler {
         js("mascot.say(\(json(text)), \(json(b)), \(json(r)))")
         if let speak { self.speak(speak) }
     }
+
+    /// 带按钮的一句话：seconds 秒内没点就自己收起来（不像劝导那样一直挂着）
+    func offer(_ text: String, buttons: [BubbleButton], seconds: Double = 12, onButton: @escaping (String) -> Void) {
+        say(text, speak: text, buttons: buttons) { [weak self] id in
+            self?.hideBubble()
+            onButton(id)
+        }
+        let mine = sayCount
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            MainActor.assumeIsolated {
+                // 这期间她又说了别的（比如弹了劝导），就别把那句收掉
+                guard let self, self.sayCount == mine, self.onButton != nil else { return }
+                self.hideBubble()
+            }
+        }
+    }
+    /// 说过几句话：offer 到时只收自己那句
+    private var sayCount = 0
 
     func hideBubble() {
         onButton = nil

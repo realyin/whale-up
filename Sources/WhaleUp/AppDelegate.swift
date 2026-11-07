@@ -70,6 +70,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var agent = Agent(host: self)
     private lazy var chat = ChatWindow(agent: agent)
     private var lastScriptError: (message: String, at: Date)?
+    /// 在终端里测试问问大肥鱼：不真的去打开网页
+    private var terminalMode = false
     /// 最近一次提醒时在前台的 App，点“去休息”时把它隐藏
     private var nudgedBundleID: String?
     private var nudgedURL: String?
@@ -310,9 +312,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let line = pausedUntil != nil ? "暂停只停提醒，强制关闭还是要关的哦！" : "看了这么久了还不关！"
                 closeWithMagic(line: line, bundleID: id) { [weak self] in
                     guard let self else { return }
+                    let title = self.current?.title
                     let closed = self.monitor.closeJunk(bundleID: id, nudgedURL: url, rules: self.config.forceCloseSites)
-                    self.log(.action, url: url, title: self.current?.title,
+                    self.log(.action, url: url, title: title,
                              closed ? "强制关闭：关掉了这个网页。\(decision.explanation)" : "强制关闭：想关这个网页，但没关掉（浏览器脚本失败或网页已经换了）")
+                    if closed { self.offerArgue(url: url, title: title, what: "关掉") }
                 }
             }
             nudgeWindow.close()
@@ -333,9 +337,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let closed = self.monitor.closeJunk(bundleID: id, nudgedURL: activity.url, rules: self.config.junkSites + self.config.forceCloseSites)
                 self.log(.action, url: activity.url, title: activity.title,
                          closed ? "每日额度（\(Int(self.config.dailyBudgetMinutes)) 分钟）用完，关掉了这个没营养的网页" : "每日额度用完，想关这个网页但没关掉")
+                if closed { self.offerArgue(url: activity.url, title: activity.title, what: "关掉") }
                 if closed {
                     self.nudgeWindow.close()
                     self.toast.show("⛽️ 今天 \(Int(self.config.dailyBudgetMinutes)) 分钟的额度用完了，已关掉 \(site)")
+                }
+            }
+        }
+    }
+
+    /// 关掉 / 退回以后，她问一句“真需要的话来说说理由”：点了就打开对话，带上这一条开始讨论
+    private func offerArgue(url: String?, title: String?, what: String) {
+        guard config.llm.enabled, let url, let mascot, mascot.isShown else { return }
+        let name = title.map { $0.replacingOccurrences(of: #" [-–|] .*$"#, with: "", options: .regularExpression) } ?? ""
+        // 等施法动画和那句“看了这么久了还不关！”说完
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let mascot = self.mascot else { return }
+                mascot.offer("\(what)啦！真需要看的话，来跟我说说拿它干嘛～",
+                             buttons: [.init(id: "argue", title: "我需要看这个", primary: true), .init(id: "fine", title: "好吧")]) { id in
+                    guard id == "argue" else { return }
+                    self.openChat()
+                    self.agent.send("刚才你\(what)的\(name.isEmpty ? "那个" : "《\(name)》")我需要看。网址：\(url)")
                 }
             }
         }
@@ -399,7 +422,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 defer { self.pendingBack = nil }
                 // 3 秒里已经自己退出去了就不用再退
                 guard self.monitor.currentActivity()?.url == url else { return }
+                let title = self.current?.title
                 self.monitor.goBack(bundleID: id)
+                self.offerArgue(url: url, title: title, what: "退回")
             }
         }
     }
@@ -1069,6 +1094,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 extension AppDelegate {
     /// 开发用：不启动监测（不会关网页），只读配置和数据，在终端里依次问大肥鱼几个问题并打印过程
     func askFromTerminal(_ questions: [String]) {
+        terminalMode = true
         loadConfig()
         // 计时状态在装好的鲸醒那边，借来用
         let installed = UserDefaults(suiteName: "io.github.realyin.whaleup")
@@ -1119,6 +1145,7 @@ extension AppDelegate: AgentHost {
         if config.dailyBudgetMinutes > 0 {
             lines.append("每日额度 \(Int(config.dailyBudgetMinutes)) 分钟，用完\(config.budgetCloses ? "直接关" : "只提醒")")
         }
+        lines.append("今天讨论放行已用 \(approvalsToday)/\(Self.maxApprovals) 次")
         lines.append(pausedUntil.map { "提醒暂停到 \($0.formatted(date: .omitted, time: .shortened))" } ?? "提醒没暂停")
         lines.append("AI 判断：\(config.llm.enabled ? "开（\(config.llm.provider.rawValue) \(config.llm.taggingModel)）" : "关")"
                      + (labeler?.lastError.map { "，最近一次出错：\($0)" } ?? ""))
@@ -1210,6 +1237,39 @@ extension AppDelegate: AgentHost {
     func agentResume() -> String {
         resume()
         return "恢复监测了"
+    }
+
+    /// 一天最多讨论放行几次（再多就得输随机码）
+    static let maxApprovals = 3
+
+    /// 今天已经讨论放行了几次（从自己的记录里数）
+    private var approvalsToday: Int {
+        let (start, end) = LogicalDay.range(Date())
+        return ((try? contentStore?.events(from: start, to: end, kind: .setting, keyword: "讨论后放行", limit: 50)) ?? [])?.count ?? 0
+    }
+
+    func agentApprove(url: String, need: String, why: String, reopen: Bool) -> String {
+        guard let store = contentStore else { return "内容数据库打不开" }
+        let used = approvalsToday
+        guard used < Self.maxApprovals else {
+            return "今天已经讨论放行 \(Self.maxApprovals) 次了，不能再放。真要看只能主人自己输随机码（relabel 改成有营养）"
+        }
+        let old = try? store.label(forURL: url)
+        if old?.isJunk == false { return "这条本来就算有营养，不计时也不会关，不用放行" }
+        // 停留太短、还没记过的网页先补一条记录，判断才有地方放
+        if old == nil, (try? store.views(matching: url, from: Date().addingTimeInterval(-86400), to: Date().addingTimeInterval(60), limit: 1))?.isEmpty ?? true {
+            let now = Date().timeIntervalSince1970
+            try? store.upsert(ContentView(viewId: UUID().uuidString, url: url, title: current?.title ?? url, kind: "video",
+                                          startedAt: now, endedAt: now, activeSeconds: 0))
+        }
+        let label = ContentLabel(isJunk: false, nutrition: 3, category: old?.category ?? "主人需要",
+                                 reason: "讨论后放行：\(need)", model: "讨论后放行")
+        do { try store.setLabel(forURL: url, label: label) } catch { return "没放行成：\(error)" }
+        log(.setting, url: url, "讨论后放行：主人说需要它\(need)；大肥鱼同意的理由：\(why)")
+        if reopen, let u = URL(string: url) {
+            if terminalMode { print("（测试：这里会重新打开 \(url)）") } else { NSWorkspace.shared.open(u) }
+        }
+        return "放行了：这一条以后不计时、不关\(reopen ? "，已经帮主人重新打开" : "")。今天还能讨论放行 \(Self.maxApprovals - used - 1) 次"
     }
 
     func agentRelabel(url: String, isJunk: Bool, reason: String) -> String {
