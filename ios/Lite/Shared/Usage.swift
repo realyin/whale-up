@@ -3,7 +3,7 @@ import Foundation
 /// 今天每个 App / 网站刷了多久，和每天的设置。存在 App Group 里，鲸醒 App 和 Safari 扩展读写同一份：
 /// 每天的时长、今天多看少看、要管的网站都只有一个，App 和 Safari 里刷的时间也加在一起算。
 struct Usage: Codable {
-    static let group = "group.io.github.realyin.whaleup.lite"
+    static let group = "group.io.github.realyin.whaleup.lite2"
     static var defaults: UserDefaults { UserDefaults(suiteName: group) ?? .standard }
 
     var limit = 30

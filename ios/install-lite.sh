@@ -8,6 +8,11 @@ DEVICE="${1:-$(xcrun devicectl list devices 2>/dev/null | awk '(/connected/ || /
 xcodegen generate --spec project-lite.yml >/dev/null
 xcodebuild -project WhaleUpLite.xcodeproj -scheme WhaleUpLite -destination 'generic/platform=iOS' \
     -derivedDataPath build-lite -allowProvisioningUpdates -quiet build
-xcrun devicectl device install app --device "$DEVICE" build-lite/Build/Products/Debug-iphoneos/WhaleUpLite.app >/dev/null
-xcrun devicectl device process launch --device "$DEVICE" io.github.realyin.whaleup.lite >/dev/null
+APP=build-lite/Build/Products/Debug-iphoneos/WhaleUpLite.app
+BUNDLE=io.github.realyin.whaleup.lite2
+# xcodebuild 偶尔编译失败也返回成功：装之前确认装的是这次编出来的（不是上次留下的旧包）
+[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist" 2>/dev/null)" = "$BUNDLE" ] \
+    && [ "$APP/Info.plist" -nt project-lite.yml ] || { echo "编译没成功（上面有错误信息），没有安装"; exit 1; }
+xcrun devicectl device install app --device "$DEVICE" "$APP" >/dev/null
+xcrun devicectl device process launch --device "$DEVICE" "$BUNDLE" >/dev/null
 echo "已装到 iPhone 并打开。第一次装要在手机“设置 → 通用 → VPN 与设备管理”里信任你的开发者证书。"

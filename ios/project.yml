@@ -8,7 +8,7 @@ options:
 settings:
   base:
     # 换成你自己的开发者团队 ID（钥匙串里 Apple Development 证书的 OU）
-    DEVELOPMENT_TEAM: 79DV8NKV89
+    DEVELOPMENT_TEAM: JD3THK6Q99
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: 0.1.0
