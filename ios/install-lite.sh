@@ -3,7 +3,10 @@
 # 用法：./install-lite.sh [设备 ID]（不填就用第一台连着的 iPhone）
 set -euo pipefail
 cd "$(dirname "$0")"
-DEVICE="${1:-$(xcrun devicectl list devices 2>/dev/null | awk '(/connected/ || /available/) && /iPhone/ {print $3; exit}')}"
+# 新版 Xcode 的设备清单里也有模拟器（最后一列是 simulated），只挑真机
+# 设备名可能带空格，按格式找设备 ID 那一列（一长串十六进制和横线）
+DEVICE="${1:-$(xcrun devicectl list devices 2>/dev/null | awk '(/connected/ || /available/) && /iPhone/ && /physical/ {
+    for (i = 1; i <= NF; i++) if ($i ~ /^[0-9A-Fa-f]+(-[0-9A-Fa-f]+)+$/) { print $i; exit } }')}"
 [ -n "$DEVICE" ] || { echo "没找到连着的 iPhone：用数据线连上，并在手机上打开“开发者模式”"; exit 1; }
 xcodegen generate --spec project-lite.yml >/dev/null
 xcodebuild -project WhaleUpLite.xcodeproj -scheme WhaleUpLite -destination 'generic/platform=iOS' \
