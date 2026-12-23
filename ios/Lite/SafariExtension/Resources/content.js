@@ -220,6 +220,15 @@
   // ---- AI 判断：换了一个视频 / 网页就问一次（判断过的直接用），有营养的不计时 ----
   const site = state.sites.find((x) => location.hostname === x || location.hostname.endsWith("." + x)) || location.hostname;
   let contentKey = null;
+  // 视频和推文对不上时过 3 秒再认一次，同一条最多再认 3 次；返回 false 表示不再试了
+  const mismatches = new Map();
+  function retryMismatch(key, again) {
+    const n = (mismatches.get(key) || 0) + 1;
+    mismatches.set(key, n);
+    if (n > 3) return false;
+    setTimeout(again, 3000);
+    return true;
+  }
   function checkContent() {
     if (isWhole()) { verdict = undefined; return; }
     if (isVideoOnly()) return checkVideo();
@@ -232,10 +241,11 @@
     render(state);
     // YouTube 先按编号要准确的标题（页面上可能还是上一个视频的），再判断
     youtubeInfo(youtubeId()).then(() => extract(video))
-      .then((info) => judgeContent(key, { site, title: info.title, author: info.author, tags: info.tags.join("、"), description: info.description, tweet: info.tweet || "" }))
+      .then((info) => judgeContent(key, { site, title: info.title, author: info.author, tags: info.tags.join("、"), description: info.description, tweets: info.tweets || [], media: info.media || "" }))
       .then((v) => {
         if (key !== contentKey) return;
-        verdict = v && v.noText ? null : v;  // null：判断不了（推文没字、没网等），按没营养算
+        if (v && v.mismatch && retryMismatch(key, () => { if (contentKey === key) contentKey = null; })) return;
+        verdict = v && (v.noText || v.mismatch) ? null : v;  // null：判断不了（推文没字、没网等），按没营养算
         render(state);
         // 三次都没判断成（网络问题）：过 20 秒还在这条上就再判断一次
         if (v === null) setTimeout(() => { if (contentKey === key && verdict === null) contentKey = null; }, 20000);
@@ -273,9 +283,14 @@
     clearTimeout(backTimer);
     verdict = "pending";
     render(state);
-    judgeContent(key, { site, title: info.title, author: info.author, tags: info.tags.join("、"), description: info.description, tweet: info.tweet || "" })
+    judgeContent(key, { site, title: info.title, author: info.author, tags: info.tags.join("、"), description: info.description, tweets: info.tweets || [], media: info.media || "" })
       .then((v) => {
         if (key !== videoKey) return;
+        // 视频和推文对不上：网址可能还没跟上，过 3 秒重新认，认几次还不行就放过
+        if (v && v.mismatch) {
+          if (retryMismatch(key, () => { if (videoKey === key) videoKey = null; })) return;
+          verdict = undefined; render(state); note("我认不出这个视频是哪条推文的，先放过～", "head-angry", 6); return;
+        }
         // 推文只有视频、一个字都没有：AI 没东西可判断，宁可放过，别误伤要看的内容
         if (v && v.noText) { verdict = undefined; render(state); note("这条推文一个字都没有，我看不出好坏，先放过～"); return; }
         verdict = v;

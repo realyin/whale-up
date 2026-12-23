@@ -57,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         return f
     }
+    private let tweetFiller = TweetFiller()
     private lazy var labeler: Labeler? = contentStore.map { store in
         let l = Labeler(store: store)
         l.onChange = { [weak self] in
@@ -128,12 +129,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         server = LocalServer(
             onViews: { [weak self] views in
                 guard let self, let store = self.contentStore else { return }
-                for v in views where self.config.shouldRecordContent(url: v.url) {
-                    try? store.upsert(v)
-                }
                 self.main?.model.settings.extensionLastSeen = Date()
-                self.main?.model.version += 1
-                self.labeler?.kick(config: self.config)
+                let kept = views.filter { self.config.shouldRecordContent(url: $0.url) }
+                Task { @MainActor in
+                    for v in kept { try? store.upsert(await self.tweetFiller.fill(v)) }
+                    self.main?.model.version += 1
+                    self.labeler?.kick(config: self.config)
+                }
             },
             status: { [weak self] in
                 guard let self else { return [:] }

@@ -46,18 +46,36 @@ function videoMark(video) {
   return (video.currentSrc || video.src || "").split("?")[0];
 }
 
-/**
- * 这个视频所在的那条推文：视频在某条推文（article）里就是它；全屏看视频时不在 article 里，
- * 就往外层找离视频最近、而且文字真的露在屏幕上的那一层（别找到垫在下面的时间线）
- */
-function tweetBox(video) {
+/** 正在放的视频的编号（封面图地址里带着）；FxEmbed 返回的推文里也有，用来核对认的是不是这条。取不到返回空 */
+function mediaId(video) {
+  const poster = video?.poster || video?.getAttribute("poster") || "";
+  return (poster.match(/video_thumb\/([^/.?]+)/) || [])[1] || "";
+}
+
+/** 这个视频可能属于哪些推文（编号，最可能的在前）。App 会逐个去要，再用视频编号核对 */
+function tweetIds(video, ref) {
   const article = video?.closest("article");
-  if (article) return { box: article, onScreen: false };
-  let el = video;
-  for (let i = 0; el && i < 12; i++, el = el.parentElement) {
-    if ([...el.querySelectorAll('[data-testid="tweetText"]')].some(isOnTop)) return { box: el, onScreen: true };
+  const near = article ? [...article.querySelectorAll('a[href*="/status/"]')]
+    .map((a) => (a.getAttribute("href").match(/\/status\/(\d+)/) || [])[1]) : [];
+  const url = [ref.id, (location.pathname.match(/\/status\/(\d+)/) || [])[1]];
+  // 视频在一条评论里：那条推文里没有网址上的编号，先试它自己的
+  const ids = near.length && !near.includes(ref.id) ? [...near, ...url] : [...url, ...near];
+  return [...new Set(ids.filter(Boolean))].slice(0, 4);
+}
+
+/** 从网页上读推文文字，只在接口要不到时用（推文被隐藏、断网）。data-testid 推特已经在去掉，两种写法都认 */
+function pageTweet(video, ref) {
+  const TEXT = '[data-testid="tweetText"], [lang][dir="auto"]';
+  if (!ref.viewer) {
+    const box = video?.closest("article")
+      || [...document.querySelectorAll("article")].find((a) => a.querySelector(`a[href*="/status/${ref.id}"]`));
+    return { title: box?.querySelector(TEXT)?.innerText?.trim() || "", author: `@${ref.user}` };
   }
-  return null;
+  // 全屏看视频：屏幕上露着这条的作者，才认屏幕上的字（刚划过去时文字可能还没换）
+  const user = ref.user.toLowerCase();
+  const who = [...document.querySelectorAll('[data-testid="User-Name"], a[href^="/"]')].some((e) =>
+    ((e.getAttribute("href") || "").toLowerCase() === "/" + user || (e.innerText || "").toLowerCase().includes("@" + user)) && isOnTop(e));
+  return who ? { title: shownText(TEXT), author: `@${ref.user}` } : { title: "", author: "" };
 }
 
 /** 从视频往外层找，取离它最近的匹配元素文字（信息流里每个视频各有一份描述） */
@@ -91,51 +109,12 @@ function extract(video) {
     d.tags = (d.title.match(/#[^\s#]+/g) || []).map((t) => t.slice(1));
   } else if (host === "x.com" || host.endsWith(".x.com") || host.endsWith("twitter.com")) {
     const ref = tweetRef();
-    if (ref?.viewer) {
-      // 全屏看视频（/mediaViewer）：往下划时网址前半段一直是点进来的那条，正在看的是 currentTweet 参数里的那条。
-      // 屏幕上的作者对得上才用屏幕上的字（刚划过去时文字可能还没换）；对不上就留空，等一会儿再读或交给 App 去推特接口要
-      d.tweet = `https://x.com/${ref.user}/status/${ref.id}`;
-      const who = shownText('[data-testid="User-Name"]');
-      if (!who || who.toLowerCase().includes("@" + ref.user.toLowerCase())) {
-        d.title = shownText('[data-testid="tweetText"], div[lang][dir="auto"]');
-        d.author = who.split("\n").slice(0, 2).join(" ");
-      }
+    if (ref) {
+      // 内容以 App 按编号要到的为准，网页上读的只是兜底；网页标题、meta 可能还是上一条的，不用
+      Object.assign(d, pageTweet(video, ref), { tweets: tweetIds(video, ref), media: mediaId(video) });
       d.tags = (d.title.match(/#[^\s#]+/g) || []).map((t) => t.slice(1));
       return finish(d);
     }
-    // 先认视频旁边的那条推文：全屏看视频时可以一直往下划，网址停在第一条，视频和文字早换了
-    const near = video && tweetBox(video);
-    if (near) {
-      const pick = (sel) => near.onScreen ? shownText(sel, near.box) : (near.box.querySelector(sel)?.innerText?.trim() || "");
-      d.title = pick('[data-testid="tweetText"]');
-      d.author = pick('[data-testid="User-Name"]').split("\n").slice(0, 2).join(" ");
-      const link = near.box.querySelector('a[href*="/status/"]')?.getAttribute("href")?.match(/^\/([^/]+)\/status\/(\d+)/);
-      if (link) d.tweet = `https://x.com/${link[1]}/status/${link[2]}`;
-    }
-    // 点开的那条：页面上可能还垫着时间线（手机上全屏看视频时），按网址里的推文编号找，不能直接取第一条
-    const id = (location.pathname.match(/\/status\/(\d+)/) || [])[1];
-    const articles = [...document.querySelectorAll('article[data-testid="tweet"], article')];
-    // 没有编号就是第一条；有编号却找不到，不能拿第一条凑数（多半是垫在下面的时间线），留空让 App 去推特接口要
-    const tweet = id ? articles.find((a) => a.querySelector(`a[href*="/status/${id}"]`)) : articles[0];
-    // 推文网址：网页上取不到文字时，App 拿它去推特公开接口要文字
-    const user = (location.pathname.match(/^\/([^/]+)\/status\//) || [])[1];
-    // 视频旁边找到了自己那条就不再按网址找（网址可能还是划进来时的第一条）
-    if (!d.tweet && !d.title) {
-      d.title = tweet?.querySelector('[data-testid="tweetText"]')?.innerText?.trim() || "";
-      if (id && user) d.tweet = `https://x.com/${user}/status/${id}`;
-      d.author = (tweet?.querySelector('[data-testid="User-Name"]')?.innerText || "").split("\n").slice(0, 2).join(" ");
-    }
-    // 手机上全屏看视频（/mediaViewer）时推文文字不在 article 里：取屏幕上真正露在最上面的那段推文文字
-    // （垫在下面的时间线被盖住了，不算）。敏感内容的推文，推特公开接口不给，只能从这里读
-    if (!d.title) d.title = shownText('[data-testid="tweetText"], div[lang][dir="auto"]');
-    if (!d.author) d.author = shownText('[data-testid="User-Name"]').split("\n").slice(0, 2).join(" ");
-    // 取不到时用网页标题：推文页的标题就是“某某 在 X 上：“推文内容” / X”
-    // 网页标题是网址里那条的：只有视频就是那条（或者认不出是哪条）时才用
-    if (!d.title && (!d.tweet || (id && d.tweet.endsWith("/status/" + id)))) {
-      const m = document.title.match(/^(.*?)\s*(?:在 X 上|on X)\s*[:：]\s*[“"](.*)[”"]\s*\/\s*X$/s);
-      if (m) { d.title = m[2].trim(); d.author ||= m[1].trim(); }
-    }
-    d.tags = (d.title.match(/#[^\s#]+/g) || []).map((t) => t.slice(1));
   } else if (host.endsWith("youtube.com")) {
     // 单页应用：划到下一个视频时，上一个的标题区还藏在页面里。优先用 oEmbed 接口要到的（youtubeInfo），
     // 页面元素只在对应的页面上读（长视频页读长视频的标题区）
@@ -149,8 +128,7 @@ function extract(video) {
     d.tags = (d.title.match(/#[^\s#]+/g) || []).map((t) => t.slice(1));
   }
 
-  // 推文没取到文字：别拿“X”这种网页标题凑数，留空交给 App
-  if (!d.tweet || d.title) d.title ||= meta("og:title") || document.title;
+  d.title ||= meta("og:title") || document.title;
   // 单页应用里 meta 不跟着换，别拿上一个视频的简介凑
   if (!host.endsWith("youtube.com")) {
     d.author ||= meta("author");
@@ -223,12 +201,12 @@ function isOnTop(el) {
 /** 什么时候算“换了一个内容”：网址变了；抖音信息流网址不变，按视频描述 / 片源区分 */
 function identity(video) {
   const url = location.href.split("#")[0];
-  // 推特：/用户/status/编号/video/1 和 /用户/status/编号 是同一条。全屏看视频时正在看的是 currentTweet 参数里那条；
-  // 普通推文页再加上视频自己的指纹（同一页里划到别的视频时网址可能不变）
-  const ref = tweetRef();
-  if (ref?.viewer) return `${location.origin}/${ref.user}/status/${ref.id}`;
-  const tweet = location.pathname.match(/^\/[^/]+\/status\/\d+/);
-  if (tweet) return location.origin + tweet[0] + (video ? "|" + videoMark(video) : "");
+  // 推特：认推文编号，再加上视频的编号（往下划到别的视频时网址不一定变）。v2：以前按网页文字判断的结果作废，重新判
+  const ref = /(^|\.)(x|twitter)\.com$/.test(location.hostname) && tweetRef();
+  if (ref) {
+    const mark = mediaId(video) || (ref.viewer ? "" : videoMark(video));
+    return `${location.origin}/v2/status/${ref.id}` + (mark ? "|" + mark : "");
+  }
   if (location.hostname.endsWith("douyin.com") && video) {
     const desc = nearText(video, ['[data-e2e="video-desc"]']);
     return url + "|" + (desc || (video.currentSrc || "").split("?")[0]);

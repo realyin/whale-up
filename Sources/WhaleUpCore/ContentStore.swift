@@ -25,6 +25,9 @@ public struct ContentView: Codable, Equatable {
     public var mediaDuration: Double?
     /// 大模型的判断（App 生成，扩展不上报）
     public var label: ContentLabel?
+    /// 推特：这条可能是哪些推文编号、正在放的视频的编号。App 拿去要准确的内容，不存库
+    public var tweets: [String]?
+    public var media: String?
 
     public var site: String { Classifier.siteRule(from: url) ?? "" }
 
@@ -50,7 +53,7 @@ public struct ContentView: Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case viewId, url, title, author, tags, description, kind, browser, startedAt, endedAt
-        case activeSeconds, watchedSeconds, backgroundSeconds, mediaDuration
+        case activeSeconds, watchedSeconds, backgroundSeconds, mediaDuration, tweets, media
     }
 
     public init(from decoder: Decoder) throws {
@@ -69,6 +72,8 @@ public struct ContentView: Codable, Equatable {
         watchedSeconds = try c.decodeIfPresent(Double.self, forKey: .watchedSeconds) ?? 0
         backgroundSeconds = try c.decodeIfPresent(Double.self, forKey: .backgroundSeconds) ?? 0
         mediaDuration = try c.decodeIfPresent(Double.self, forKey: .mediaDuration)
+        tweets = try c.decodeIfPresent([String].self, forKey: .tweets)
+        media = try c.decodeIfPresent(String.self, forKey: .media)
     }
 }
 

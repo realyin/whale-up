@@ -114,6 +114,7 @@ async function judgeContent(key, info) {
     if (!r) return null;
     if (r.off) return { off: true };
     if (r.noText) return { noText: true };
+    if (r.mismatch) return { mismatch: true };
     const now = await loadMirror();
     now.verdicts[key] = { isJunk: !!r.isJunk, category: r.category || "", reason: r.reason || "" };
     // 只留最近 300 条

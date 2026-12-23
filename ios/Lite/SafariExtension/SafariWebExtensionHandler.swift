@@ -61,14 +61,22 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         guard settings.ready else { return reply(["off": true], context) }
         var info: [String: String] = [:]
         for k in ["site", "title", "author", "tags", "description"] { info[k] = message[k] as? String ?? "" }
-        let tweet = message["tweet"] as? String ?? ""
+        let tweets = message["tweets"] as? [String] ?? []
+        let media = message["media"] as? String ?? ""
         Task {
-            // 推特网页上没取到推文文字：去推特公开接口要一份；真的一个字都没有就告诉扩展，不去问 AI
-            if !tweet.isEmpty && (info["title"] ?? "").isEmpty {
-                guard let t = await Judge.tweet(tweet), !t.text.isEmpty else { return reply(["noText": true], context) }
-                info["title"] = t.text
-                if (info["author"] ?? "").isEmpty { info["author"] = t.author }
-                info["tags"] = t.text.split(separator: " ").filter { $0.hasPrefix("#") }.map { String($0.dropFirst()) }.joined(separator: "、")
+            // 推特：按推文编号要准确的内容，网页上抓的只在要不到时用
+            if !tweets.isEmpty {
+                switch await TweetReader.read(ids: tweets, media: media, fetch: TweetReader.fetch) {
+                case .found(let t):
+                    info["title"] = t.title
+                    info["author"] = t.author
+                    info["tags"] = t.tags.joined(separator: "、")
+                    info["description"] = t.summary
+                case .mismatch: return reply(["mismatch": true], context)
+                case .unavailable: break
+                }
+                // 真的一个字都没有就告诉扩展，不去问 AI
+                if (info["title"] ?? "").isEmpty { return reply(["noText": true], context) }
             }
             do {
                 let v = try await Judge.ask(info, settings: settings)
