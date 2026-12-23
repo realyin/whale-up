@@ -29,6 +29,10 @@ targets:
       path: Lite/App/Info.plist
       properties:
         CFBundleDisplayName: 鲸醒
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # 只用系统自带的 HTTPS，不用申报加密
+        ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         # 自己的浅色配色，不跟系统深色模式变
@@ -40,6 +44,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.realyin.whaleup.lite2
+        # xcodegen 给每个目标默认写 1,2（含 iPad），会盖掉上面的设置
+        TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     dependencies:
       - target: SafariExtension
@@ -50,6 +56,8 @@ targets:
     sources:
       - path: Lite/SafariExtension/SafariWebExtensionHandler.swift
       - path: Lite/Shared/Usage.swift
+      - path: Lite/Shared/PrivacyInfo.xcprivacy
+        buildPhase: resources
       - path: Lite/Shared/Judge.swift
       - path: ../Sources/WhaleUpCore/Tweet.swift
       # 扩展的网页文件放在扩展包的根目录（包里不能有叫 Resources 的文件夹），图片保留 images/ 子目录
@@ -63,6 +71,8 @@ targets:
       path: Lite/SafariExtension/Info.plist
       properties:
         CFBundleDisplayName: 鲸醒
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.Safari.web-extension
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SafariWebExtensionHandler
@@ -73,3 +83,5 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.realyin.whaleup.lite2.safari
+        # xcodegen 给每个目标默认写 1,2（含 iPad），会盖掉上面的设置
+        TARGETED_DEVICE_FAMILY: "1"

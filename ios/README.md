@@ -45,3 +45,14 @@ open WhaleUpPhone.xcodeproj   # 在 Xcode 里选你的 iPhone 运行
 ```
 
 免费账号会报 “Personal development teams … do not support the Family Controls (Development) capability”，这时请用免费版。上架 App Store 还要另外向苹果申请 Family Controls 的分发权限。
+
+## 发到 TestFlight（免费版 Lite）
+
+要付费开发者账号，并先在 App Store Connect 里用 `project-lite.yml` 里的 App 标识建好 App。之后每次发新版：
+
+```bash
+./upload-testflight.sh              # 打 Release 包并上传，构建号自动用当前时间
+./upload-testflight.sh --no-upload  # 只打包，不上传
+```
+
+上传后苹果处理几分钟，就能在 App Store Connect 的 TestFlight 里看到。每个版本 90 天后过期。
